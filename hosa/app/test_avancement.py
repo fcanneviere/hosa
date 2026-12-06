@@ -252,6 +252,17 @@ class Accepte(unittest.TestCase):
         k = kb({"cdc/fondamentaux.md": "---\ntype: Revue Fondamentaux\n---\n## Choix validés\n- x\n"})
         self.assertEqual(av.check(k, "fondamentaux", None), ["`kb/cdc/fondamentaux.md` n'a pas sa section `## Bilan`"])
 
+    def test_a_basic_function_covered_in_part_names_its_gap_and_its_open_question(self):
+        # sengu: the attached files were covered in part, and the Bilan had no status for it
+        def bilan(line, ouvertes="- **Q3** — 2026-12-06 — fichiers joints : quelle taille ?\n"):
+            return kb({"cdc/fondamentaux.md": f"---\ntype: Revue Fondamentaux\n---\n## Bilan\n- Sauvegarde — Couvert : [s](s.md)\n{line}\n",
+                       "cdc/decisions.md": f"---\ntype: Journal des décisions\n---\n## Questions ouvertes\n{ouvertes}## Décisions\n"})
+        ok = "- Fichiers joints — Partiel : [d](d.md) — manque : taille maximale et types admis — Q3"
+        self.assertEqual(av.partiel_gaps(bilan(ok)), [])
+        self.assertIn("sans `manque :", av.partiel_gaps(bilan("- Fichiers joints — Partiel : [d](d.md) — Q3"))[0])
+        self.assertIn("sans sa question `Qn`", av.partiel_gaps(bilan("- Fichiers joints — Partiel : [d](d.md) — manque : taille"))[0])
+        self.assertIn("Q3, absente des questions ouvertes", av.partiel_gaps(bilan(ok, ouvertes="Aucune.\n"))[0])
+
     def test_securite_needs_its_second_pass(self):
         k = kb({"cdc/securite.md": "---\ntype: Analyse de sécurité\nstatus: draft\n---\n## Choix validés\n- x\n"})
         self.assertEqual(av.check(k, "securite", None), ["`kb/cdc/securite.md` n'a pas sa section `## Menaces et mesures`"])

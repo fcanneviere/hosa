@@ -65,7 +65,9 @@ Read `kb/cdc/juridique.md` (`Analyse juridique`). Name each of these findings: a
 ### 9. Fonctions d'IA
 Read `kb/cdc/ia.md` (`Cadrage IA`), if it exists. Name each of these findings: an exigence whose process predicts, classifies, ranks, extracts, generates, recognises or converses with a model, and no `IAn` line; a threshold that doesn't beat the baseline without AI, or that the metric can't measure; a longest duration the persona's task can't wait; data the cadrage sends out of the machine that `juridique.md` doesn't allow to that vendor; an `Erreur du modèle` with no fallback without AI; an `agent` or `MCP` tool that writes with no `Actions confirmées`; a budget the `Limites` exceed. Route each one `cadrage-ia`. A missing cadrage with such an exigence is itself a finding.
 
-Be concrete. "This could be clearer" is not a finding — name the exigence, the exact problem, and what's missing to fix it. A value restated in several files is one finding listing every copy, not one per file.
+Be concrete. "This could be clearer" is not a finding — name the exigence, the exact problem, and what's missing to fix it, each fiche as a link (`[titre](<slug>.md) § <section>`): the fixes are grouped by these links. A value restated in several files is one finding listing every copy, not one per file.
+
+A finding whose fix needs a choice nobody made — a value, a right, a duration, who replaces whom, a scope — ends with `— décision : <la question> Proposé : <ta réponse>`: the user answers it, never the writer.
 
 ## Context Diet
 

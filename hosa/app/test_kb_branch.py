@@ -46,6 +46,23 @@ class Commit(unittest.TestCase):
         trailer = git(self.kb, "log", "-1", "--format=%(trailers:key=Hosa-Code-Commit,valueonly)").strip()
         self.assertEqual(trailer, git(self.root, "rev-parse", "HEAD").strip())
 
+    def test_the_kb_is_lf_whatever_autocrlf_says(self):
+        # sengu 06/12: autocrlf=true checked the fiches out in CRLF, agents added LF lines, multi-line Edits failed
+        self.assertIn("eol=lf", (self.kb / ".gitattributes").read_text(encoding="utf-8"))  # a new KB has it
+        git(self.kb, "rm", "-q", ".gitattributes")  # an older KB: no attributes, a fiche in CRLF, an image untouched
+        git(self.kb, "commit", "-qm", "kb plus ancienne")
+        (self.kb / "cdc").mkdir()
+        (self.kb / "cdc" / "e.md").write_bytes(b"# E\r\n```mermaid\r\nflowchart TD\n```\r\n")
+        (self.kb / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(quiet(kb_branch.commit, self.root, "kb: e"), 0)
+        self.assertEqual((self.kb / "cdc" / "e.md").read_bytes(), b"# E\n```mermaid\nflowchart TD\n```\n")
+        self.assertEqual((self.kb / "shot.png").read_bytes(), b"\x89PNG\r\n\x1a\n")
+        self.assertIn(".gitattributes", git(self.kb, "log", "-1", "--format=%B"))
+        git(self.kb, "config", "core.autocrlf", "true")  # checked out again under autocrlf: still LF
+        (self.kb / "cdc" / "e.md").unlink()
+        git(self.kb, "checkout", "--", "cdc/e.md")
+        self.assertNotIn(b"\r\n", (self.kb / "cdc" / "e.md").read_bytes())
+
     def test_long_lists_are_cut(self):
         for i in range(kb_branch.FILES_SHOWN + 3):
             (self.kb / f"f{i:02}.md").write_text("x", encoding="utf-8")

@@ -91,13 +91,16 @@ Each hole is an empty cell of a matrix — objectives × exigences, exigences ×
 - `questions ouvertes`: each one goes to the user in your report, numbered Q1…, with its proposed answer; `redaction` records the answer in `kb/cdc/decisions.md`;
 - `recueil`: a line still `[à confirmer]` — the persona agent deduced it, the user never confirmed it → the user, as a question with the deduction as option `a)`; `redaction` removes the mark with the answer. One anomaly per exigence, listing its marked lines. Never judge a marked line as if it were a rule: it is not one yet;
 - `règles`: a rule or an error case without its `RGn`/`CEn`, or an id used twice. No anomaly for a missing id: run `<hosa> cdc numerote "<root>/.hosa/kb"` yourself, then `cdc check` again — it is mechanical, no fiche changes meaning. An id used twice → `redaction` (one of the two rules takes the next free id; the tickets that cite it are checked by `ticket_check`).
-- `schémas`: a process without its diagram, not validated, or changed since its validation → one anomaly per exigence → `redaction`: it draws the missing diagram (fixing pass), then the user validates (its Step 3b).
+- `schémas`: a process without its diagram → one anomaly per exigence → `redaction`: it draws the missing diagram (fixing pass), then the user validates (its Step 3b).
+- `validation des schémas`: a diagram drawn but not validated, or changed since its validation → never an anomaly: no agent can validate it. Show the user `<hosa> cdc schemas "<root>/.hosa/kb" --apercu` and ask `redaction` Step 3b's Q1 in your report; on their word, `cdc valide`.
 
 **Persona coverage.** `hosa-challenger` (Relecture mode) also returns the table `## Couverture des personas`: every `Besoins` and `Pain points` entry of every persona, one row each, and the exigence that answers it — or `Écarté : <raison>` pointing to `kb/cdc/decisions.md`, or `Hors CDC : <ticket ou défaut>` for an implementation defect found in a recette, or `Non couvert`. A `Non couvert` row is an anomaly → `interview`. On a scoped pass, it updates only the rows of the personas linked to the scope — and adds the row of any entry a persona gained since the last pass (`hosa-key-user` appends irritants during interviews and recettes). `cdc check` counts: a persona with fewer rows than entries, or with no `## Besoins`, is a hole.
 
 ## Step 4: Report and Route
 
-For each anomaly: which exigence and which section (`redaction` fixes it without searching), the exact problem, and whether it needs a **rewrite** (route to `redaction`), is missing **information that was never gathered** (route to `interview`), or waits for **a decision of the user** (an open question).
+For each anomaly: which exigence and which section, as a link (`redaction` fixes it without searching, and `cdc revue --lots` groups the fixes by these links), the exact problem, and whether it needs a **rewrite** (route to `redaction`), is missing **information that was never gathered** (route to `interview`), or waits for **a decision of the user** (an open question).
+
+**A decision is the user's.** A fix that must pick a value, a right, a duration, a replacement or a scope nobody decided is a decision, even when the text around it is wrong too (sengu: a contract alert at 30 or 90 days, who replaces a lone administrator, the purge time). The line says it — `— décision : <la question> Proposé : <réponse> —` — and routes `→ utilisateur`. `cdc revue` refuses a `décision :` without `réponse :` routed `→ redaction`: an agent would guess it.
 
 **Gravity.** Ask: would a developer or a tester, reading this, build or test the wrong thing, or have to stop and ask?
 - **`bloquante`** — yes: two exigences that contradict each other, a rule or a target that can't be tested, a missing error case of a rule, a decision nobody took, data that comes from nowhere, a persona need no exigence covers, a legal or security gap.
@@ -138,10 +141,12 @@ Number anomalies A1…An, stable across passes. A re-run updates the file in pla
 Exit 1 on a tag missing or wrong, a `mineure` not routed `→ redaction`, or a re-pass `mineure` of origin `texte` → fix those lines (drop the anomaly, or raise it to `bloquante` if it is one) and run it again. Then regenerate the readable document — `<hosa> cdc assemble "<root>/.hosa/kb"` writes `kb/project/cahier-des-charges.md`, holes included in its § 12 — then the git checkpoint (`using-hosa`). Then route, by gravity — only a `bloquante` makes a loop:
 - `bloquante` anomalies `→ interview` open → `back relecture interview --detail "<A-numbers> : <one line>"` (it reopens `interview`, then `redaction`, then `relecture`);
 - otherwise, `bloquante` anomalies `→ redaction` open → `back relecture redaction --detail "<A-numbers> : <one line>"`; `redaction` fixes the open `mineure` ones in the same pass;
-- only `→ utilisateur` bloquantes left → `block relecture --detail "<the questions in full>"`;
+- `→ utilisateur` bloquantes open → ask them all in one message, before any `back`. On the answers, write `réponse : <answer> (<date>)` on each line and re-route it `→ redaction`: the fix is now a rewrite. Unanswered → `block relecture --detail "<the questions in full>"`;
 - only `mineure` anomalies left → no `back`: run `redaction` in its « Fixing a relecture » mode on them, without its `avancement.py` calls (the stage is not reopened). It marks them `corrigée`; no pass re-reads them. Then `done relecture`.
 
-`back` refused (exit 1: two rounds already) → stop the loop: show the user the anomalies still open and what each round changed, and ask whether to run one more round (`back … --force`) or to scope the exigences down. `done relecture` refuses while `cdc revue` fails: a `bloquante` still `ouverte`, or a line badly tagged.
+**Convergence.** Each pass must find fewer new anomalies than the one before: the reader and the writer are the same model, and a loop that doesn't shrink finds what the last pass didn't look for. `<hosa> cdc mesure "<root>/.hosa/kb"` ends with `Convergence : … — ne baisse plus` when it stops shrinking → no `back`: stop as below.
+
+`back` refused (exit 1: two rounds already), or the loop no longer converges → stop the loop: show the user the anomalies still open and what each round changed, and ask whether to run one more round (`back … --force`) or to scope the exigences down. `done relecture` refuses while `cdc revue` fails: a `bloquante` still `ouverte`, or a line badly tagged.
 
 This skill never edits an exigence: fixes happen in `redaction`, which marks each anomaly it closes `corrigée` in `kb/cdc/relecture.md`. `interview` (its Complément mode) closes nothing: it gathers the answer of each `→ interview` anomaly, writes it in `kb/cdc/interviews/<date>-complement.md` and re-routes the anomaly `→ redaction`; `done interview` refuses while a `bloquante` still routes `→ interview`.
 
@@ -160,7 +165,7 @@ This skill never edits an exigence: fixes happen in `redaction`, which marks eac
 Document : `kb/project/cahier-des-charges.md`
 
 ## Mesure
-[the table of `<hosa> cdc mesure "<root>/.hosa/kb"`: anomalies by pass, gravity and origin. A pass whose `correction` count grows means fixes create defects: say it in one sentence.]
+[the table of `<hosa> cdc mesure "<root>/.hosa/kb"`: anomalies by pass, gravity and origin, and its `Convergence` line. A pass whose `correction` count grows means fixes create defects: say it in one sentence.]
 
 ## Suite
 [Propre :]

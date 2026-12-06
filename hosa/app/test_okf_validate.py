@@ -79,6 +79,20 @@ class OkfValidate(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("pass the KB root (`.hosa/kb`)", r.stderr)
 
+    def test_migrate_merges_a_day_under_one_heading_newest_first(self):
+        # sengu 06/12: three `## 2026-12-06` in kb/cdc/log.md, the warning alone changed nothing
+        log = self.kb / "cdc" / "log.md"
+        log.write_text("# Journal\n\n## 2026-12-06\n- a\n\n## 2026-12-05\n- b\n\n## 2026-12-06\n- c\n\n"
+                       "## 2026-12-06\n- d\n", encoding="utf-8")
+        self.assertIn("one heading per day", self.validate("--all").stdout)
+        self.validate("--migrate")
+        self.assertEqual(log.read_text(encoding="utf-8"),
+                         "# Journal\n\n## 2026-12-06\n- a\n- c\n- d\n\n## 2026-12-05\n- b\n")
+        self.assertNotIn("one heading per day", self.validate("--all").stdout)
+        before = log.read_text(encoding="utf-8")
+        self.validate("--migrate")  # nothing left to merge: the file is not touched
+        self.assertEqual(log.read_text(encoding="utf-8"), before)
+
 
 if __name__ == "__main__":
     unittest.main()

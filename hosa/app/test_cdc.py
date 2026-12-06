@@ -188,6 +188,23 @@ class Completeness(unittest.TestCase):
             self.assertIn("1 ligne(s) `[à confirmer]` : déduite(s), jamais confirmée(s) par l'utilisateur",
                           holes(kb(d, cdc__envoyer_la_liste=text)))
 
+    def test_numerote_puts_a_fiche_with_mixed_line_ends_in_lf(self):
+        # sengu 06/12: text in LF, the mermaid block in CRLF — an agent's exact multi-line Edit failed silently
+        with tempfile.TemporaryDirectory() as t:
+            root = kb(t)
+            f = root / "cdc" / "envoyer-la-liste.md"
+            mixed = EXIGENCE.replace("```mermaid\n", "```mermaid\r\n")
+            f.write_bytes(mixed.encode("utf-8"))
+            crlf = root / "cdc" / "tout-crlf.md"
+            crlf.write_bytes(b"---\r\ntype: Glossaire\r\n---\r\n## Termes\r\n")  # one line end throughout: left alone
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cdc.main(["numerote", str(root)]), 0)
+            self.assertIn("Fins de ligne remises en LF : cdc/envoyer-la-liste.md", out.getvalue())
+            self.assertNotIn(b"\r\n", f.read_bytes())
+            self.assertEqual(crlf.read_bytes(), b"---\r\ntype: Glossaire\r\n---\r\n## Termes\r\n")
+            self.assertEqual(holes(root), [])  # the diagram's fingerprint ignores line ends: still validated
+
     def test_each_rule_and_error_case_has_its_id_and_numerote_never_moves_one(self):
         with tempfile.TemporaryDirectory() as d:
             text = EXIGENCE.replace("- **RG1** — Une seule notification.\n",
@@ -264,6 +281,13 @@ class Diagrams(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             root = kb(t, cdc__envoyer_la_liste=unstamped)
             self.assertIn("schéma pas encore validé par l'utilisateur (`cdc valide`)", holes(root))
+            # a state of its own, that only the user lifts — never an anomaly for redaction (sengu A92)
+            self.assertEqual([h["matrice"] for h in cdc.holes(cdc.load(root), root)], ["validation des schémas"])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cdc.main(["revue", str(root), "--lots"]), 0)
+            self.assertIn("Schémas à valider par l'utilisateur (pas des anomalies", out.getvalue())
+            self.assertIn("cdc/envoyer-la-liste.md", out.getvalue())
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(cdc.main(["schemas", str(root)]), 1)
                 self.assertEqual(cdc.main(["valide", str(root), "envoyer-la-liste"]), 0)
@@ -381,6 +405,53 @@ class Review(unittest.TestCase):
                           review(d, "- A1 [p2, mineure, texte] — [x](x.md) — virgule — → redaction — ouverte\n")[0])
             self.assertEqual(review(d, "- A1 [p2, mineure, correction] — [x](x.md) — copie — → redaction — ouverte\n"
                                        "- A2 [c1, mineure, texte] — [x](x.md) — mot — → redaction — ouverte\n"), [])
+
+    def test_a_decision_nobody_took_goes_to_the_user_until_answered(self):
+        # sengu c1: 9 decisions (A58, A60…) routed → redaction; the agent guessed, the next pass reopened them
+        with tempfile.TemporaryDirectory() as d:
+            q = "- A1 [c1, bloquante, texte] — [x](x.md) § RG1 — délai d'alerte — décision : 30 ou 90 jours ? Proposé : 90 — "
+            self.assertEqual(review(d, q + "→ redaction — ouverte\n")[0],
+                             "A1 : `décision :` sans `réponse :` va → utilisateur : `redaction` ne tranche pas à sa place")
+            self.assertEqual(review(d, q + "→ utilisateur — ouverte\n"), ["anomalies bloquantes encore `ouverte` : A1"])
+            self.assertEqual(review(d, q + "réponse : 90 jours (2026-12-06) — → redaction — ouverte\n"),
+                             ["anomalies bloquantes encore `ouverte` : A1"])  # answered: redaction writes it
+
+    def test_lots_cut_by_file_never_two_passes_on_one_fiche(self):
+        # sengu 06/12: a pass of 16 hit the agent's cap at 4 fixed; three agents edited the same fiches at once
+        line = "- A{n} [c1, bloquante, texte] — {links} — x — → redaction — ouverte\n"
+        lines = "".join(line.format(n=n, links="[a](a.md) § RG1") for n in range(1, 11))  # 10 on one fiche
+        lines += line.format(n=11, links="[b](b.md) vs [a](a.md)")  # joins a's group
+        lines += line.format(n=12, links="[c](c.md) et [persona](../personnas/p.md)")
+        lines += line.format(n=13, links="sans lien")
+        lines += "- A14 [c1, bloquante, texte] — [d](d.md) — x — → utilisateur — ouverte\n"  # not redaction's
+        lines += "- A15 [c1, bloquante, texte] — [d](d.md) — x — → redaction — corrigée\n"  # closed
+        with tempfile.TemporaryDirectory() as d:
+            root = kb(d, cdc__relecture=RELECTURE.replace("## Couverture", f"## Anomalies\n{lines}\n## Couverture"))
+            found = cdc.anomalies(cdc.load(root))
+            self.assertEqual(found[11]["fichiers"], ["cdc/c.md", "personnas/p.md"])
+            got = cdc.lots(found)
+        self.assertTrue(all(len(x["anomalies"]) <= cdc.LOT_MAX for x in got))
+        self.assertEqual(sorted(a for x in got for a in x["anomalies"]), sorted(f"A{n}" for n in range(1, 14)))
+        for v in {x["vague"] for x in got}:  # the lots of one wave share no file: they can run at once
+            files = [f for x in got if x["vague"] == v for f in x["fichiers"]]
+            self.assertEqual(len(files), len(set(files)))
+        a_lots = [x for x in got if "cdc/a.md" in x["fichiers"]]  # 11 anomalies on a.md: two waves, one after the other
+        self.assertEqual(sorted(x["vague"] for x in a_lots), [1, 2])
+
+    def test_mesure_says_when_the_relecture_passes_stop_finding_fewer(self):
+        line = "- A{n} [{p}, bloquante, correction] — [x](x.md) — y — → redaction — corrigée\n"
+        def table(counts):
+            n, lines = 0, ""
+            for p, c in counts:
+                for _ in range(c):
+                    n += 1
+                    lines += line.format(n=n, p=p)
+            with tempfile.TemporaryDirectory() as d:
+                root = kb(d, cdc__relecture=RELECTURE.replace("## Couverture", f"## Anomalies\n{lines}\n## Couverture"))
+                return cdc.mesure(cdc.anomalies(cdc.load(root)))
+        self.assertIn("Convergence : p1 5 → p2 2 — baisse.", table([("p1", 5), ("p2", 2)]))
+        self.assertIn("ne baisse plus (p3 4 ≥ p2 2)", table([("p1", 5), ("p2", 2), ("p3", 4), ("c1", 9)]))
+        self.assertNotIn("Convergence", table([("p1", 5)]))
 
     def test_mesure_counts_by_pass_gravity_and_origin(self):
         with tempfile.TemporaryDirectory() as d:

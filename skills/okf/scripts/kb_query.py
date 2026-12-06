@@ -8,7 +8,7 @@ Filters (combined with AND):
   --bundle B          first folder under the KB (tickets, cdc, test, …)
   --where key=v1,v2   frontmatter field equals one of the values (repeatable)
   --where key~text    frontmatter field contains text (lists included: tags~securite)
-  --slug S            file name without .md (repeatable)
+  --slug S            file name without .md (repeatable, or comma-separated: --slug a,b)
   --grep TEXT         body contains TEXT (case-insensitive)
 
 What to show (default: one line per concept, like the summary):
@@ -136,6 +136,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--offset", type=int, default=0)
     ap.add_argument("--max-chars", type=int, default=15000)
     a = ap.parse_args(argv)
+    if a.slug:  # `--slug a,b` and `--slug a --slug b` alike: several fiches in one call
+        a.slug = [s.strip().removesuffix(".md") for v in a.slug for s in v.split(",") if s.strip()]
     if not a.kb.is_dir():
         print(f"error: {a.kb} is not a directory", file=sys.stderr)
         return 2

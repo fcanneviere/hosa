@@ -793,6 +793,31 @@ ESPACE_LOOP = ("interface", "fondamentaux")
 MARKED = re.compile(r"\[exigences : ([\w., -]+)\]")
 
 
+PARTIEL = re.compile(r"—\s*Partiel\s*:", re.I)
+
+
+def partiel_gaps(kb: Path) -> list[str]:
+    """A basic function covered in part (sengu: the attached files) is `- <item> — Partiel : [exigence](<slug>.md) —
+    manque : <ce qui manque> — Qn` in `## Bilan`: what is missing, and the open question of `kb/cdc/decisions.md`
+    that decides it. Once answered, the line becomes `Couvert`, `Ajouté` or `Hors périmètre`."""
+    bilan = section(read(kb / "cdc" / "fondamentaux.md"), "Bilan") or ""
+    ouvertes = set(re.findall(r"\*\*(Q\d+)\*\*", section(read(kb / "cdc" / "decisions.md"), "Questions ouvertes") or ""))
+    out = []
+    for line in bilan.splitlines():
+        if not PARTIEL.search(line):
+            continue
+        item = line.lstrip("- ").split("—")[0].strip()
+        if not re.search(r"\bmanque\s*:\s*\S", line):
+            out.append(f"`## Bilan` : « {item} » `Partiel` sans `manque : <ce qui manque>`")
+        q = re.search(r"\b(Q\d+)\b", line)
+        if not q:
+            out.append(f"`## Bilan` : « {item} » `Partiel` sans sa question `Qn` de `kb/cdc/decisions.md`")
+        elif q[1] not in ouvertes:
+            out.append(f"`## Bilan` : « {item} » `Partiel` cite {q[1]}, absente des questions ouvertes de "
+                       "`kb/cdc/decisions.md` : tranchée → `Couvert`, `Ajouté` ou `Hors périmètre`")
+    return out
+
+
 def espace_gaps(kb: Path, exigences: list[tuple[Path, str]]) -> list[str]:
     """`fondamentaux` reopened by `interface`: each exigence the loop named has its `espace` and is back in `draft`
     without `verified`. A stable one keeps its old signature, and `relecture` and `contestation` then passed at once:
@@ -877,6 +902,7 @@ def upstream_check(kb: Path, stage: str) -> list[str]:
         gaps += script(EXISTANT, kb, "cdc")  # each process the existing code does, in an exigence or dropped
     elif stage == "fondamentaux":
         gaps.append(concept(kb, "cdc/fondamentaux.md", "Revue Fondamentaux", "Bilan"))
+        gaps += partiel_gaps(kb)  # a function covered in part names what it lacks and the question that decides it
         gaps += espace_gaps(kb, exigences)
         gaps += script(EXISTANT, kb, "fondamentaux")  # each basic function the existing code has, in an exigence
     elif stage == "cadrage-ia":

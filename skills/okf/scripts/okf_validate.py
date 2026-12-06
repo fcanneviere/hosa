@@ -398,7 +398,7 @@ def check_log(path: Path, rel: str, report: Report) -> None:
     if days != sorted(days, reverse=True):
         report.warn(rel, "§9 date headings must run newest first")
     if len(set(days)) < len(days):
-        report.warn(rel, "§9 one heading per day: append under today's")
+        report.warn(rel, "§9 one heading per day: append under today's (`--migrate` merges them)")
     if any(line.lstrip().startswith("|") for line in text.splitlines()):  # rieki sprint-4: kb/test/log.md
         report.warn(rel, "§9 a log is `## YYYY-MM-DD` headings and `- ` lines, never a table")
 
@@ -500,12 +500,53 @@ def migrate_text(text: str, is_root_index: bool) -> str | None:
     return f"---\n{new_raw}---\n{new_body}"
 
 
+def merge_log_days(text: str) -> str:
+    """§9: one `## YYYY-MM-DD` heading per day. Same-day headings merge under the first, their lines in order;
+    the days then run newest first. Text before the first heading stays on top. Nothing to merge → `text` as is."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines()
+    head, days, order, current = [], {}, [], None
+    for line in lines:
+        if line.startswith("## ") and ISO_DATE.match(line[3:].strip()):
+            current = line[3:].strip()[:10]
+            if current not in days:
+                days[current] = [line]
+                order.append(current)
+            else:  # a repeated day: its lines go on right after the first one's
+                while len(days[current]) > 1 and not days[current][-1].strip():
+                    days[current].pop()
+            continue
+        (days[current] if current else head).append(line)
+    heads = [x for x in lines if x.startswith("## ") and ISO_DATE.match(x[3:].strip())]
+    if len(heads) == len(order) and order == sorted(order, reverse=True):
+        return text
+    out = list(head)
+    for day in sorted(order, reverse=True):
+        block = days[day]
+        while len(block) > 1 and not block[-1].strip():
+            block.pop()
+        if out and out[-1].strip():
+            out.append("")
+        out += block
+    return nl.join(out) + (nl if text.endswith(("\n", "\r")) else "")
+
+
 def migrate(bundle: Path) -> list[str]:
     """Migrate a bundle in place. Returns the relative paths actually rewritten."""
     changed = []
     for path in bundle_files(bundle):
         rel = path.relative_to(bundle).as_posix()
         if path.name == "log.md":
+            try:
+                with path.open(encoding="utf-8", newline="") as f:
+                    text = f.read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            new = merge_log_days(text)
+            if new != text:
+                with path.open("w", encoding="utf-8", newline="") as f:
+                    f.write(new)
+                changed.append(rel)
             continue
         try:
             # Universal newlines on purpose: a CRLF bundle is rewritten with the

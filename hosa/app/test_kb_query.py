@@ -48,6 +48,11 @@ class KbQuery(unittest.TestCase):
         self.assertEqual(run(self.kb, "--where", "espace=back-office", "--count").strip(), "2")  # a (flux), b (bloc)
         self.assertEqual(run(self.kb, "--where", "tags~secu", "--count").strip(), "1")
 
+    def test_several_slugs_in_one_call(self):
+        # sengu 06/12: `--slug a,b` matched nothing, the agent opened each fiche whole instead
+        self.assertEqual(run(self.kb, "--slug", "a,c", "--count").strip(), "2")
+        self.assertEqual(run(self.kb, "--slug", "a", "--slug", "b.md", "--count").strip(), "2")
+
     def test_one_long_concept_is_shown_whole(self):  # relecture, cahier des charges : lus en entier par les audits
         self.assertIn("x" * 500, run(self.kb, "--slug", "c", "--full", "--max-chars", "100"))
 

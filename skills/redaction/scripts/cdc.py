@@ -4,9 +4,15 @@
   cdc.py check <kb-dir> [--json]   list the holes; exit 1 if there is any
   cdc.py assemble <kb-dir>         write kb/project/cahier-des-charges.md, holes included
   cdc.py revue <kb-dir> [--route R] the anomalies of kb/cdc/relecture.md: exit 1 on a badly
-                                   tagged one or a `bloquante` still `ouverte` (routed → R when given)
-  cdc.py mesure <kb-dir>           the anomalies counted by pass, gravity and origin
-  cdc.py numerote <kb-dir>         give each rule and error case without an id its `RGn` / `CEn`
+                                   tagged one, a `décision :` with no `réponse :` not routed → utilisateur,
+                                   or a `bloquante` still `ouverte` (routed → R when given)
+  cdc.py revue <kb-dir> --lots [--route R]
+                                   the open anomalies → R (redaction) cut into fixing passes of 8 at most,
+                                   grouped by the files they name, and the diagrams waiting for the user
+  cdc.py mesure <kb-dir>           the anomalies counted by pass, gravity and origin, and whether the
+                                   relecture passes find fewer and fewer
+  cdc.py numerote <kb-dir>         give each rule and error case without an id its `RGn` / `CEn`;
+                                   a fiche of kb/cdc/ with mixed line ends is rewritten in LF
   cdc.py schemas <kb-dir> [--infra | --db] [--apercu]
                                    the diagrams not yet validated by the user: each process's
                                    `## Schéma du processus` (or, with --infra, the infrastructure's
@@ -64,6 +70,14 @@ ESPACES = {"front-office", "back-office", "hors-application"}
 GRAVITES = ("bloquante", "mineure")
 ORIGINES = ("texte", "correction", "regle-hosa")
 ROUTES = ("redaction", "interview", "utilisateur")
+# A fixing pass of `redaction` takes at most this many anomalies (sengu: a pass of 16 read 19 fiches whole, hit the
+# agent's 120 k cap and fixed 4). `revue --lots` cuts the open `→ redaction` anomalies into lots of this size.
+LOT_MAX = 8
+# An anomaly only the user can settle (a value, a right, a duration, a replacement nobody decided) says so:
+# `— décision : <la question> Proposé : <réponse> —`. Until its `réponse :` is written, it routes → utilisateur
+# (sengu: 9 such anomalies routed → redaction made the agent guess, then the next pass reopened them).
+DECISION = re.compile(r"\bdécision\s*:", re.I)
+REPONSE = re.compile(r"\bréponse\s*:", re.I)
 # a line the persona agent deduced and the user never confirmed (`interview`, `redaction`): never a fact
 A_CONFIRMER = "[à confirmer]"
 # a rule and an error case carry an id (`- **RG2** — …`, `- **CE1** — …`) that a ticket's criterion cites
@@ -543,9 +557,10 @@ def holes(d: dict, kb: Path) -> list[dict[str, str]]:
             if any(empty(c) for c in row[:4]):
                 hole("notifications", row[0] if row else "?", "destinataire, canal ou moment non décidé")
 
-    # Schémas : chaque processus dessiné, et validé par l'utilisateur tel qu'il est
+    # Schémas : chaque processus dessiné (`schémas`), et validé par l'utilisateur tel qu'il est
+    # (`validation des schémas` : un état à part, que seul l'utilisateur lève — jamais une anomalie de relecture)
     for rel, gap in schema_gaps(d):
-        hole("schémas", rel, gap)
+        hole("schémas" if gap.startswith("`##") else "validation des schémas", rel, gap)
 
     # Décisions
     dec = d["decisions"]
@@ -757,8 +772,84 @@ def anomalies(d: dict) -> list[dict]:
         out.append({"id": m.group(1), "passe": tag[0] if valid else "", "gravite": tag[1] if valid else "",
                     "origine": tag[2] if valid else "", "tagged": bool(tag), "valid": valid,
                     "ouverte": re.search(r"—\s*ouverte\s*$", rest) is not None,
-                    "route": next((r for r in ROUTES if f"→ {r}" in rest), "")})
+                    "route": next((r for r in ROUTES if f"→ {r}" in rest), ""),
+                    "decision": DECISION.search(rest) is not None and REPONSE.search(rest) is None,
+                    "fichiers": fiches(rest)})
     return out
+
+
+def fiches(text: str) -> list[str]:
+    """The KB files an anomaly names, by its links (written from kb/cdc/): `cdc/x.md`, `personnas/y.md`."""
+    out = []
+    for target, _ in LINK.findall(text):
+        parts = []
+        for p in ("cdc/" + target).split("/"):
+            if p == "..":
+                if parts:
+                    parts.pop()
+            elif p not in ("", "."):
+                parts.append(p)
+        rel = "/".join(parts)
+        if rel not in out:
+            out.append(rel)
+    return out
+
+
+def lots(found: list[dict], route: str = "redaction") -> list[dict]:
+    """The open anomalies routed → `route`, cut into fixing passes of at most LOT_MAX that never share a file.
+
+    Anomalies that name a common file go together (one pass edits each file): those groups are packed into lots
+    of LOT_MAX at most. A group larger than LOT_MAX is cut in pieces that run one after the other (`vague` 2, 3…).
+    The lots of one `vague` have no file in common: they can run at once; a `vague` starts when the one before ends."""
+    todo = [a for a in found if a["ouverte"] and a["route"] == route]
+    parent: dict[str, str] = {}
+
+    def root(x: str) -> str:
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a in todo:  # an anomaly with no link is its own group
+        keys = a["fichiers"] or [f"#{a['id']}"]
+        for k in keys[1:]:
+            parent[root(k)] = root(keys[0])
+    groups: dict[str, list[dict]] = {}
+    for a in todo:
+        groups.setdefault(root((a["fichiers"] or [f"#{a['id']}"])[0]), []).append(a)
+    pieces: dict[int, list[list[dict]]] = {}
+    for g in groups.values():
+        for i in range(0, len(g), LOT_MAX):
+            pieces.setdefault(i // LOT_MAX + 1, []).append(g[i:i + LOT_MAX])
+    out = []
+    for vague in sorted(pieces):
+        bins: list[list[dict]] = []
+        for piece in sorted(pieces[vague], key=len, reverse=True):  # first fit, largest first
+            b = next((b for b in bins if len(b) + len(piece) <= LOT_MAX), None)
+            if b is None:
+                bins.append(list(piece))
+            else:
+                b.extend(piece)
+        for b in bins:
+            b.sort(key=lambda a: int(a["id"][1:]))
+            files = sorted({f for a in b for f in a["fichiers"]})
+            out.append({"vague": vague, "anomalies": [a["id"] for a in b], "fichiers": files})
+    return out
+
+
+def lots_text(found: list[dict], route: str, a_valider: list[tuple[str, str]]) -> str:
+    out = []
+    for n, lot in enumerate(lots(found, route), 1):
+        out.append(f"Lot {n} — vague {lot['vague']} — {len(lot['anomalies'])} anomalie(s) : {', '.join(lot['anomalies'])}"
+                   f"\n  fichiers : {', '.join(lot['fichiers']) or 'aucun lien'}")
+    if not out:
+        out.append(f"Aucune anomalie ouverte → {route}.")
+    else:
+        out.append("Les lots d'une même vague n'ont aucun fichier commun : lance-les ensemble. Une vague attend la précédente.")
+    if a_valider:
+        out.append("Schémas à valider par l'utilisateur (pas des anomalies : `cdc schemas --apercu`, puis `cdc valide`) : "
+                   + ", ".join(rel for rel, _ in a_valider))
+    return "\n".join(out)
 
 
 def revue(found: list[dict], route: str | None = None) -> list[str]:
@@ -776,6 +867,8 @@ def revue(found: list[dict], route: str | None = None) -> list[str]:
             gaps.append(f"{a['id']} : une `mineure` va → redaction ; s'il manque une information ou une décision, elle est `bloquante`")
         elif a["gravite"] == "mineure" and a["origine"] == "texte" and int(a["passe"][1:]) > 1:
             gaps.append(f"{a['id']} : passe de reprise {a['passe']} : un passage déjà relu (`texte`) ne donne qu'une `bloquante`")
+        elif a["ouverte"] and a["decision"] and a["route"] not in ("utilisateur", "interview"):
+            gaps.append(f"{a['id']} : `décision :` sans `réponse :` va → utilisateur : `redaction` ne tranche pas à sa place")
     if blocking:
         gaps.append(f"anomalies bloquantes encore `ouverte` : {', '.join(blocking)}")
     return gaps
@@ -795,7 +888,28 @@ def mesure(found: list[dict]) -> str:
            "|---|---|---|---|---|---|---|---|"]
     out += [f"| {k} | " + " | ".join(str(rows[k].get(c, 0)) for c in cols) + " |" for k in order]
     out.append("| **Total** | " + " | ".join(str(sum(r.get(c, 0) for r in rows.values())) for c in cols) + " |")
+    passes = [k for k in order if k[:1] == "p" and k[1:].isdigit()]
+    if len(passes) >= 2:  # a loop that converges finds fewer new anomalies at each pass of relecture
+        counts = " → ".join(f"{k} {rows[k]['total']}" for k in passes)
+        last, before = rows[passes[-1]]["total"], rows[passes[-2]]["total"]
+        out.append(f"\nConvergence : {counts} — " + ("baisse." if last < before else
+                   f"ne baisse plus ({passes[-1]} {last} ≥ {passes[-2]} {before}) : arrête la boucle, montre chaque tour à l'utilisateur."))
     return "\n".join(out)
+
+
+def fins_de_ligne(kb: Path) -> list[str]:
+    """The fiches of kb/cdc/ whose line ends are mixed (text in LF, a mermaid block in CRLF), rewritten in LF.
+    An agent's exact multi-line Edit fails on them without a clear message (sengu, 06/12)."""
+    out = []
+    for f in sorted((kb / "cdc").rglob("*.md")):
+        with f.open(encoding="utf-8", newline="") as h:
+            text = h.read()
+        crlf = text.count("\r\n")
+        if crlf and crlf != text.count("\n"):
+            with f.open("w", encoding="utf-8", newline="") as h:
+                h.write(text.replace("\r\n", "\n"))
+            out.append(f.relative_to(kb).as_posix())
+    return out
 
 
 # --- assembling --------------------------------------------------------------
@@ -1016,6 +1130,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--db", action="store_true", help="schemas : le schéma de la base de données")
     ap.add_argument("--apercu", action="store_true", help="schemas : écrire la page qui les dessine")
     ap.add_argument("--tous", action="store_true", help="valide : tous les schémas des processus")
+    ap.add_argument("--lots", action="store_true",
+                    help=f"revue : les anomalies ouvertes de --route (redaction par défaut) en lots de {LOT_MAX} au plus, par fichier")
     a = ap.parse_args(argv)
     kb = a.kb.resolve()
     infra_only = ((a.command == "schemas" and (a.infra or a.db))
@@ -1040,6 +1156,9 @@ def main(argv: list[str]) -> int:
         done, refused = valide(d, kb, a.cibles, a.tous)
         print("\n".join([f"Validé : {r}" for r in done] + [f"✗ {r}" for r in refused]))
         return 1 if refused else 0
+    if a.command == "revue" and a.lots:
+        print(lots_text(anomalies(d), a.route or "redaction", [g for g in schema_gaps(d) if not g[1].startswith("`##")]))
+        return 0
     if a.command == "revue":
         gaps = revue(anomalies(d), a.route)
         print("\n".join(gaps) if gaps else "Revue conforme : aucune anomalie bloquante ouverte.")
@@ -1048,6 +1167,9 @@ def main(argv: list[str]) -> int:
         print(mesure(anomalies(d)))
         return 0
     if a.command == "numerote":
+        if (lf := fins_de_ligne(kb)):
+            print(f"Fins de ligne remises en LF : {', '.join(lf)}")
+            d = load(kb)
         done = [(e.rel, n) for e in d["exigences"] if (n := numerote(e.path))]
         m = numerote_mesures(kb)
         t = numerote_transitions(kb)

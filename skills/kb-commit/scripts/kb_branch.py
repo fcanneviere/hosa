@@ -11,7 +11,8 @@ answerable.
   kb_branch.py init    <root>                   new project: create the branch and its worktree
   kb_branch.py migrate <root> [--yes]           move a KB tracked in the code branches to the branch
   kb_branch.py ensure  <root>                   check out the branch at .hosa/kb if it isn't (new clone)
-  kb_branch.py commit  <root> -m <message>      commit every KB change on the branch
+  kb_branch.py commit  <root> -m <message>      commit every KB change on the branch; a KB without its
+                                                `.gitattributes` (LF) gets it, its text files put in LF
   kb_branch.py memoire <root> [--yes]           move agent memories from the old `project` scope to `local`
 
 `migrate` without --yes only says what it would do. It keeps the KB's current
@@ -34,6 +35,26 @@ NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" el
 
 BRANCH = "hosa-kb"
 FILES_SHOWN = 30  # files named in a KB commit's body
+# The KB's text is LF whatever `core.autocrlf` says (sengu: autocrlf=true checked the fiches out in CRLF, the agents
+# added lines in LF, and an exact multi-line Edit then failed with no clear message).
+GITATTRIBUTES = "* text=auto eol=lf\n*.png binary\n*.jpg binary\n*.jpeg binary\n*.gif binary\n*.webp binary\n*.pdf binary\n"
+TEXT = {".md", ".json", ".yml", ".yaml", ".txt", ".csv", ".html", ".css", ".js", ".mmd", ".svg"}
+
+
+def lf_kb(kb: Path) -> list[str]:
+    """Give a KB its `.gitattributes` (LF) when it has none, and put its CRLF text files in LF. The paths changed."""
+    attr, changed = kb / ".gitattributes", []
+    if not attr.is_file():
+        attr.write_text(GITATTRIBUTES, encoding="utf-8", newline="\n")
+        changed.append(".gitattributes")
+    for f in sorted(kb.rglob("*")):
+        if f.suffix.lower() not in TEXT or not f.is_file() or ".git" in f.relative_to(kb).parts:
+            continue
+        data = f.read_bytes()
+        if b"\r\n" in data:
+            f.write_bytes(data.replace(b"\r\n", b"\n"))
+            changed.append(f.relative_to(kb).as_posix())
+    return changed
 
 
 def git(root: Path, *args: str, env: dict | None = None, check: bool = True) -> str:
@@ -164,7 +185,8 @@ def init(root: Path) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         seed = Path(tmp) / "kb"
         seed.mkdir()
-        (seed / "index.md").write_text('---\nokf_version: "0.2"\n---\n# KB Hosa\n', encoding="utf-8")
+        (seed / "index.md").write_text('---\nokf_version: "0.2"\n---\n# KB Hosa\n', encoding="utf-8", newline="\n")
+        (seed / ".gitattributes").write_text(GITATTRIBUTES, encoding="utf-8", newline="\n")
         sha = orphan_commit_from(root, seed, "chore(kb): initialise la KB Hosa")
     git(root, "update-ref", f"refs/heads/{BRANCH}", sha)
     changed = ignore_hosa(root)
@@ -249,6 +271,8 @@ def commit(root: Path, message: str) -> int:
         print(f"✗ .hosa/kb n'est pas l'extraction de {BRANCH} — `status` pour voir quoi faire")
         return 1
     identity(kb)
+    if (lf := lf_kb(kb)):
+        print(f"✓ fins de ligne de la KB en LF ({len(lf)} fichier(s), `.gitattributes` compris s'il manquait)")
     git(kb, "add", "-A")
     if not git(kb, "diff", "--cached", "--name-only"):
         print("✓ rien à committer")

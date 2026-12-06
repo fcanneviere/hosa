@@ -487,7 +487,7 @@ def cahier(root):
     fm = parse(_read(doc) or "")[0] if doc.is_file() else {}
     return {
         "trous": trous,
-        "schemas": [{"ou": t["où"], "manque": t["trou"]} for t in trous if t["matrice"] == "schémas"],
+        "schemas": [{"ou": t["où"], "manque": t["trou"]} for t in trous if t["matrice"] in ("schémas", "validation des schémas")],
         "questions": [{"id": t["où"], "texte": t["trou"]} for t in trous if t["matrice"] == "questions ouvertes"],
         "anomalies": [{"id": a["id"], "texte": _plain_links(re.sub(r"\s*—\s*→\s*utilisateur\s*—\s*ouverte\s*$", "", text.get(a["id"], "")))}
                       for a in anomalies],

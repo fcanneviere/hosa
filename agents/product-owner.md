@@ -155,7 +155,10 @@ Only the sections the request touched:
 [La story, et le ticket où elle est écrite]
 
 ## Fondamentaux
-- [Item] — [Couvert : <exigence> / Manquant : <exemple> — recommandation / Ajouté / Hors périmètre : <raison>]
+- [Item] — [Couvert : <exigence> / Partiel : <exigence> — manque : <quoi> — Qn / Manquant : <exemple> — recommandation / Ajouté / Hors périmètre : <raison>]
+
+## Schémas à valider
+[Fixing pass: `<path>` — <ce qui a changé>, one line per diagram you changed — or "Aucun". Not fixes: the user validates them.]
 
 ## Sprint Review
 [`kb/sprints/<slug>-review.md` — verdict, tickets et règles de suivi créés]

@@ -36,7 +36,7 @@ Manual: `/redaction`. Auto: immediately after `interview` finishes, or "rédige 
 
 ## Step 1: Get the Notes
 
-**Fixing a relecture** (anomalies `ouverte` in `kb/cdc/relecture.md` routed `→ redaction`): those anomalies are the notes. List them (`<hosa> cdc revue "<root>/.hosa/kb" --route redaction`) and dispatch `hosa-product-owner` in a fixing pass with their numbers and `redaction-exigences.md` § Fixing pass — never the anomalies rewritten. Over 15 anomalies, one pass per theme (they go together when their files differ): a pass is cut at 150 tool calls. Then Steps 3 and 3b (the diagrams the pass changed) and chain on `relecture`, not `fondamentaux`. Called by `relecture` or `contestation` for `mineure` anomalies only → skip this skill's `avancement.py` calls (the stage is not reopened) and return to the caller, not to `relecture`.
+**Fixing a relecture** (anomalies `ouverte` in `kb/cdc/relecture.md` routed `→ redaction`): those anomalies are the notes. Cut them with `<hosa> cdc revue "<root>/.hosa/kb" --lots`: lots of 8 anomalies at most, grouped by the files they name. Dispatch one `hosa-product-owner` per lot (task `correction-<k>`), in a fixing pass, with its numbers, its files and `redaction-exigences.md` § Fixing pass — never the anomalies rewritten. The lots of one `vague` share no file: dispatch them in one message; a `vague` waits for the one before. Never cut the lots another way: two agents on one fiche undo each other's Edits, and a pass over 8 anomalies stops at the agent's cap. The agent's `## Open Questions` (a decision the fix needs) → the user, all in one message, before the next lot touches those anomalies. Its `## Schémas à valider` are not fixes: Step 3b, with the user. Then Steps 3 and 3b and chain on `relecture`, not `fondamentaux`. Called by `relecture` or `contestation` for `mineure` anomalies only → skip this skill's `avancement.py` calls (the stage is not reopened) and return to the caller, not to `relecture`.
 
 The notes are the comptes rendus of `kb/cdc/interviews/` — read from the KB, never from a session's memory (a `/clear` separates the stages): each `### <Processus>` with no exigence yet in `kb/cdc/`, plus `### Objets métier`, `### Besoins écartés` and `### Questions restées ouvertes`. A compte rendu still `status: draft` → `interview` is not finished: say so and stop. No compte rendu and no inline notes → ask: "Quelles sont les notes à rédiger ?" — accept whatever structure the user provides, and write it to `kb/cdc/interviews/<ISO-date>-notes.md` (`type: Compte Rendu`, `generated: { by: human:<user> }`) so the agent reads a path.
 
@@ -46,7 +46,7 @@ Dispatch `hosa-product-owner` (Responsibility 9) with the comptes rendus paths, 
 
 ## Step 3: Number and Assemble
 
-The agent logged its writes in `kb/cdc/log.md`. Number the rules and error cases still without an id, and regenerate the readable document:
+The agent logged its writes in `kb/cdc/log.md`. Number the rules and error cases still without an id — `numerote` also puts in LF a fiche whose line ends are mixed, which breaks the next pass's Edits — and regenerate the readable document:
 
 ```bash
 <hosa> cdc numerote "<root>/.hosa/kb"
